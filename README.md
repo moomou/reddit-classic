@@ -5,6 +5,24 @@ Reddit Classic is a Firefox extension that replaces supported
 old Reddit. It reads Reddit's public JSON endpoints in the current browser
 session, so public communities work without an account.
 
+## Use Reddit Classic
+
+1. Download `reddit_classic-0.1.1.zip` from the
+   [latest release](https://github.com/moomou/reddit-classic/releases/latest)
+   and extract it.
+2. In Firefox, open `about:debugging#/runtime/this-firefox`.
+3. Select **Load Temporary Add-on**, then choose `manifest.json` from the
+   extracted directory.
+4. Open a supported page such as `https://www.reddit.com/r/firefox/`. Reddit
+   Classic replaces the page automatically.
+5. Browse listings, search results, and comment threads normally. Browser
+   back/forward navigation remains available, and **new reddit** restores the
+   untouched Reddit page immediately.
+
+The release ZIP is unsigned, so Firefox removes this temporary installation
+when the browser restarts. Permanent installation in release Firefox requires
+Mozilla signing.
+
 ## Features
 
 - Hot, new, rising, controversial, top, and gilded subreddit listings
@@ -40,8 +58,6 @@ development:
 2. Select **Load Temporary Add-on**.
 3. Select `extension/manifest.json`.
 4. Open a supported URL such as `https://www.reddit.com/r/firefox/`.
-
-Firefox requires Mozilla signing for permanent installation in release builds.
 
 ## Privacy
 
