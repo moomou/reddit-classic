@@ -1,0 +1,1016 @@
+html:not(.reddit-classic-active):not(.reddit-classic-passthrough) body {
+  visibility: hidden !important;
+}
+
+html.reddit-classic-active,
+html.reddit-classic-active body {
+  min-height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  color: #222 !important;
+  background: #fff !important;
+}
+
+html.reddit-classic-active body {
+  visibility: visible !important;
+}
+
+html.reddit-classic-active body > :not(#reddit-classic-root) {
+  display: none !important;
+}
+
+html.reddit-classic-active body > #reddit-classic-root {
+  display: block !important;
+}
+
+#reddit-classic-root,
+#reddit-classic-root * {
+  box-sizing: content-box;
+}
+
+#reddit-classic-root {
+  position: relative;
+  min-width: 760px;
+  min-height: 100vh;
+  color: #222;
+  background: #fff;
+  font: normal 10px Verdana, Arial, Helvetica, sans-serif;
+  line-height: normal;
+  visibility: visible;
+}
+
+#reddit-classic-root.orc-navigating {
+  cursor: progress;
+}
+
+#reddit-classic-root.orc-navigating::before {
+  position: fixed;
+  z-index: 10000;
+  top: 0;
+  left: 0;
+  width: 35%;
+  height: 2px;
+  background: #ff4500;
+  box-shadow: 0 0 4px #ff4500;
+  content: "";
+  animation: orc-navigation-progress 1s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes orc-navigation-progress {
+  from {
+    transform: translateX(-80%);
+  }
+
+  to {
+    transform: translateX(265%);
+  }
+}
+
+.orc-navigation-error {
+  position: fixed;
+  z-index: 10001;
+  top: 4px;
+  left: 50%;
+  max-width: min(90vw, 700px);
+  transform: translateX(-50%);
+  border: 1px solid #a00;
+  padding: 5px 10px !important;
+  color: #600;
+  background: #fff4f4;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  font-size: 11px;
+}
+
+#reddit-classic-root div,
+#reddit-classic-root dl,
+#reddit-classic-root dt,
+#reddit-classic-root dd,
+#reddit-classic-root ul,
+#reddit-classic-root ol,
+#reddit-classic-root li,
+#reddit-classic-root h1,
+#reddit-classic-root h2,
+#reddit-classic-root h3,
+#reddit-classic-root h4,
+#reddit-classic-root h5,
+#reddit-classic-root h6,
+#reddit-classic-root pre,
+#reddit-classic-root form,
+#reddit-classic-root fieldset,
+#reddit-classic-root input,
+#reddit-classic-root p,
+#reddit-classic-root blockquote {
+  margin: 0;
+  padding: 0;
+}
+
+#reddit-classic-root ul,
+#reddit-classic-root ol {
+  list-style: none;
+}
+
+#reddit-classic-root a,
+#reddit-classic-root .orc-link-button {
+  color: #369;
+  text-decoration: none;
+}
+
+#reddit-classic-root a:hover,
+#reddit-classic-root .orc-link-button:hover {
+  text-decoration: underline;
+}
+
+#reddit-classic-root button,
+#reddit-classic-root input,
+#reddit-classic-root select {
+  font: inherit;
+}
+
+#reddit-classic-root button {
+  color: inherit;
+}
+
+.orc-header {
+  position: relative;
+  z-index: 20;
+  border-bottom: 1px solid #5f99cf;
+  background: #cee3f8;
+}
+
+.orc-sr-bar {
+  height: 18px;
+  overflow: hidden;
+  border-bottom: 1px solid #ccc;
+  color: #000;
+  background: #f0f0f0;
+  font-size: 9px;
+  line-height: 18px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.orc-sr-bar > a {
+  color: #000 !important;
+}
+
+.orc-sr-dropdown {
+  display: inline-block;
+  margin-right: 5px;
+  padding-left: 5px;
+  font-weight: bold;
+}
+
+.orc-sr-dropdown span {
+  margin-left: 3px;
+  color: #888;
+  font-size: 8px;
+}
+
+.orc-separator {
+  margin: 0 0.7ex;
+  color: #808080;
+  cursor: default;
+}
+
+.orc-header-main {
+  position: relative;
+  height: 43px;
+  white-space: nowrap;
+}
+
+.orc-logo {
+  display: inline-block;
+  width: 120px;
+  height: 40px;
+  margin: 0 5px 3px 0;
+  vertical-align: bottom;
+  background: url("https://www.redditstatic.com/reddit.com.header.png") no-repeat;
+}
+
+.orc-pagename {
+  margin-right: 1ex;
+  font-size: 15px;
+  font-variant: small-caps;
+  font-weight: bold;
+  vertical-align: bottom;
+}
+
+.orc-pagename a {
+  color: #000 !important;
+}
+
+.orc-tabmenu {
+  display: inline-block;
+  margin-top: 5px;
+  vertical-align: bottom;
+}
+
+.orc-tabmenu > span {
+  display: inline;
+  margin: 0 3px;
+  font-weight: bold;
+}
+
+.orc-tabmenu a {
+  padding: 2px 6px 0;
+  background: #eff7ff;
+}
+
+.orc-tabmenu .orc-selected a {
+  position: relative;
+  z-index: 2;
+  border: 1px solid #5f99cf;
+  border-bottom-color: #fff;
+  color: #ff4500 !important;
+  background: #fff;
+}
+
+.orc-userbar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 4px;
+  border-radius: 7px 0 0;
+  color: #808080;
+  background: #eff7ff;
+  line-height: 12px;
+}
+
+.orc-userbar a,
+.orc-userbar .orc-link-button {
+  font-weight: bold;
+}
+
+.orc-link-button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.orc-side {
+  float: right;
+  width: 300px;
+  margin: 0 5px;
+  padding-top: 1px;
+  background: #fff;
+}
+
+.orc-search {
+  position: relative;
+  margin: 7px 0 12px;
+}
+
+.orc-search input[type="search"] {
+  width: 278px;
+  height: 24px;
+  border: 1px solid #c7c7c7;
+  padding: 3px 19px 3px 5px;
+  color: #333;
+  background: #fff;
+  font-size: 13px;
+}
+
+.orc-search input[type="search"]:focus {
+  border-color: #5f99cf;
+  outline: 0;
+}
+
+.orc-search button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  padding: 0;
+  color: #369;
+  background: transparent;
+  font: bold 18px Arial, sans-serif;
+  cursor: pointer;
+}
+
+.orc-morelink {
+  position: relative;
+  display: block;
+  height: 29px;
+  margin: 7px 0 12px;
+  border: 1px solid #c4dbf1;
+  background: linear-gradient(#fff, #e5f2ff);
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: -1px;
+  line-height: 29px;
+  text-align: center;
+}
+
+.orc-morelink:hover {
+  border-color: #879eb4;
+  background: #5f99cf;
+}
+
+.orc-morelink > a {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.orc-morelink:hover > a {
+  color: #fff !important;
+  text-decoration: none !important;
+}
+
+.orc-morelink-nub {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 21px;
+  height: 31px;
+  border-left: 1px solid #c4dbf1;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 45% 50%);
+  pointer-events: none;
+}
+
+.orc-morelink:hover .orc-morelink-nub {
+  border-left-color: #879eb4;
+}
+
+.orc-titlebox {
+  margin: 7px 0 12px;
+}
+
+.orc-titlebox h1 {
+  margin: 10px 0 5px !important;
+  font-size: 19px !important;
+  font-weight: normal !important;
+}
+
+.orc-titlebox h1 a {
+  color: #000 !important;
+}
+
+.orc-subscribe-row {
+  min-height: 20px;
+}
+
+.orc-join {
+  display: inline-block;
+  margin-right: 7px;
+  border: 1px solid #444;
+  border-radius: 3px;
+  padding: 1px 6px;
+  color: #fff !important;
+  background: #4b8c20;
+  font-weight: bold;
+}
+
+.orc-join:hover {
+  border-color: #222;
+  background: #5ba82a;
+  text-decoration: none !important;
+}
+
+.orc-subscribers {
+  color: #333;
+  font-size: 10px;
+}
+
+.orc-subscribers strong {
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.orc-active-count {
+  margin: 3px 0 10px !important;
+  color: #808080;
+}
+
+.orc-active-count strong {
+  font-weight: normal;
+}
+
+.orc-public-description {
+  margin: 8px 0 !important;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.orc-community-age {
+  margin-top: 12px !important;
+  padding-top: 5px !important;
+  border-top: 1px solid #808080;
+  color: #808080;
+}
+
+.orc-sidebar-error {
+  margin-top: 8px !important;
+  border: 1px solid #e6b800;
+  padding: 5px !important;
+  color: #604d00;
+  background: #fffbd6;
+}
+
+.orc-side-section {
+  margin: 7px 0 12px;
+}
+
+.orc-side-section h2 {
+  margin-bottom: 5px !important;
+  color: #369 !important;
+  font-size: 13px !important;
+}
+
+.orc-content {
+  min-height: 250px;
+  margin: 7px 310px 0 5px;
+}
+
+.orc-thing {
+  position: relative;
+  display: flex;
+  min-height: 38px;
+  margin: 0 0 8px;
+  padding: 2px 0;
+  background: #fff;
+  align-items: flex-start;
+}
+
+.orc-thing.orc-stickied {
+  background: #eff7e6;
+}
+
+.orc-rank {
+  flex: 0 0 24px;
+  padding-top: 17px;
+  color: #c6c6c6;
+  font-family: Arial, sans-serif;
+  font-size: 16px;
+  text-align: right;
+}
+
+.orc-midcol {
+  flex: 0 0 32px;
+  width: 32px;
+  margin: 0 5px 0 7px;
+  overflow: hidden;
+  text-align: center;
+}
+
+.orc-arrow {
+  position: relative;
+  display: block;
+  width: 15px;
+  height: 14px;
+  margin: 1px auto;
+  outline: none;
+}
+
+.orc-arrow::before {
+  position: absolute;
+  left: 1px;
+  width: 0;
+  height: 0;
+  border-right: 6px solid transparent;
+  border-left: 6px solid transparent;
+  content: "";
+}
+
+.orc-arrow-up::before {
+  top: 1px;
+  border-bottom: 8px solid #c6c6c6;
+}
+
+.orc-arrow-down::before {
+  bottom: 1px;
+  border-top: 8px solid #c6c6c6;
+}
+
+.orc-arrow-up:hover::before {
+  border-bottom-color: #ff8b60;
+}
+
+.orc-arrow-down:hover::before {
+  border-top-color: #9494ff;
+}
+
+.orc-score {
+  width: 32px;
+  overflow: hidden;
+  color: #c6c6c6;
+  font-weight: bold;
+  line-height: 13px;
+  text-overflow: ellipsis;
+}
+
+.orc-expando-button {
+  flex: 0 0 auto;
+  width: 21px;
+  height: 21px;
+  margin: 2px 5px 0 0;
+  border: 1px solid #b4c8d9;
+  padding: 0;
+  color: #369 !important;
+  background: #edf6ff;
+  font: bold 18px/19px Arial, sans-serif !important;
+  cursor: pointer;
+}
+
+.orc-expando-button:hover {
+  border-color: #369;
+  background: #cee3f8;
+}
+
+.orc-thumbnail {
+  display: block;
+  flex: 0 0 70px;
+  width: 70px;
+  height: 50px;
+  margin: 0 5px 0 0;
+  overflow: hidden;
+  text-align: center;
+}
+
+.orc-thumbnail img {
+  width: 70px;
+  height: 50px;
+  object-fit: cover;
+}
+
+.orc-thumbnail-self {
+  position: relative;
+  color: #5f99cf !important;
+  background: #f2f8fd;
+}
+
+.orc-thumbnail-self::before {
+  position: absolute;
+  top: 7px;
+  left: 22px;
+  width: 24px;
+  height: 32px;
+  border: 2px solid #5f99cf;
+  border-radius: 2px;
+  background: #fff;
+  content: "";
+}
+
+.orc-thumbnail-self span {
+  position: relative;
+  z-index: 1;
+  display: block;
+  padding-top: 16px;
+  font: bold 13px Georgia, serif;
+}
+
+.orc-entry {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 3px;
+  overflow: hidden;
+}
+
+.orc-title-line {
+  margin-bottom: 1px !important;
+  font-family: Verdana, Arial, Helvetica, sans-serif;
+}
+
+.orc-title {
+  color: #0000ff !important;
+  font-size: 16px;
+  font-weight: normal;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.orc-title:visited {
+  color: #551a8b !important;
+}
+
+.orc-domain {
+  color: #888;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.orc-domain a {
+  color: #888 !important;
+}
+
+.orc-link-flair,
+.orc-user-flair {
+  display: inline-block;
+  margin-right: 0.5em;
+  border: 1px solid #ddd;
+  border-radius: 2px;
+  padding: 0 2px;
+  color: #555;
+  background: #f5f5f5;
+  font-size: 10px;
+  line-height: 13px;
+  vertical-align: middle;
+}
+
+.orc-link-flair {
+  margin-left: 6px;
+}
+
+.orc-tagline {
+  color: #888;
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.orc-tagline a {
+  color: #369 !important;
+}
+
+.orc-author {
+  margin-right: 0.5em;
+}
+
+.orc-stickied-tagline {
+  color: #282;
+}
+
+.orc-flat-list {
+  display: block;
+  padding: 1px 0 !important;
+}
+
+.orc-flat-list li {
+  display: inline;
+  margin-right: 7px !important;
+  white-space: nowrap;
+}
+
+.orc-flat-list a {
+  color: #888 !important;
+  font-weight: bold;
+}
+
+.orc-flat-list .orc-comments-link {
+  color: #888 !important;
+}
+
+.orc-expando {
+  max-width: 1000px;
+  margin: 7px 0 3px;
+}
+
+.orc-expando[hidden] {
+  display: none !important;
+}
+
+.orc-preview-image,
+.orc-expando video {
+  display: block;
+  max-width: min(100%, 960px);
+  max-height: 80vh;
+}
+
+.orc-gallery {
+  display: grid;
+  max-width: 960px;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.orc-gallery img {
+  width: 100%;
+  height: auto;
+}
+
+.orc-md {
+  max-width: 60em;
+  color: #222;
+  font: normal 12px Arial, Helvetica, sans-serif;
+  line-height: 1.4285714285714286em;
+}
+
+.orc-md p {
+  margin: 0.5em 0 !important;
+}
+
+.orc-md h1,
+.orc-md h2,
+.orc-md h3,
+.orc-md h4,
+.orc-md h5,
+.orc-md h6 {
+  margin: 1em 0 0.5em !important;
+  color: #222 !important;
+  font-weight: bold !important;
+}
+
+.orc-md h1 {
+  font-size: 18px !important;
+}
+
+.orc-md h2 {
+  font-size: 16px !important;
+}
+
+.orc-md h3 {
+  font-size: 14px !important;
+}
+
+.orc-md strong,
+.orc-md b {
+  font-weight: bold;
+}
+
+.orc-md em,
+.orc-md i {
+  font-style: italic;
+}
+
+.orc-md ul {
+  margin: 0.5em 0 0.5em 2em !important;
+  list-style: disc !important;
+}
+
+.orc-md ol {
+  margin: 0.5em 0 0.5em 2em !important;
+  list-style: decimal !important;
+}
+
+.orc-md li {
+  margin: 0.25em 0;
+}
+
+.orc-md blockquote {
+  margin: 0.5em 0 0.5em 1em !important;
+  border-left: 2px solid #369;
+  padding-left: 0.7em !important;
+  color: #444;
+}
+
+.orc-md pre,
+.orc-md code {
+  font-family: Consolas, Monaco, monospace;
+}
+
+.orc-md pre {
+  margin: 0.5em 0 !important;
+  border: 1px solid #ddd;
+  padding: 5px !important;
+  overflow: auto;
+  background: #f6f6f6;
+}
+
+.orc-md table {
+  border-collapse: collapse;
+}
+
+.orc-md th,
+.orc-md td {
+  border: 1px solid #ccc;
+  padding: 3px 6px;
+}
+
+.orc-sidebar-description {
+  max-height: none;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.orc-sidebar-description > ul {
+  margin-left: 1.5em !important;
+}
+
+.orc-search-summary {
+  margin: 0 0 10px;
+  border: 1px solid #5f99cf;
+  padding: 8px;
+  background: #f5faff;
+}
+
+.orc-search-summary h1 {
+  margin-bottom: 3px !important;
+  font-size: 14px !important;
+  font-weight: normal !important;
+}
+
+.orc-infobar {
+  margin: 5px;
+  border: 1px solid #5f99cf;
+  padding: 10px;
+  color: #333;
+  background: #f5faff;
+  font-size: 12px;
+}
+
+.orc-nav-buttons {
+  margin: 10px 0;
+  color: #888;
+  font-size: 10px;
+}
+
+.orc-nav-buttons a {
+  display: inline-block;
+  border: 1px solid #aaa;
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: #369 !important;
+  background: #eee;
+  font-weight: bold;
+}
+
+.orc-nav-buttons-empty {
+  min-height: 1px;
+}
+
+.orc-single-post {
+  margin-bottom: 12px;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 8px;
+}
+
+.orc-single-post .orc-rank {
+  display: none;
+}
+
+.orc-commentarea {
+  margin: 10px 0 0 5px;
+}
+
+.orc-panestack-title {
+  margin: 10px 0 0;
+  border-bottom: 1px dotted #808080;
+  padding: 0 10px 3px;
+  color: #404040;
+  font-size: 16px;
+}
+
+.orc-comment-sort {
+  margin: 8px 0 !important;
+  color: #888;
+}
+
+.orc-comment-sort select {
+  border: 1px solid #aaa;
+  color: #222 !important;
+  background: #fff !important;
+}
+
+.orc-comment-sort option {
+  color: #222 !important;
+  background: #fff !important;
+}
+
+.orc-login-required {
+  display: inline-block;
+  margin: 5px 0 12px;
+  border: 1px solid #d6d6d6;
+  padding: 8px;
+  color: #555;
+  background: #f7f7f7;
+  font-size: 12px;
+}
+
+.orc-comment-list {
+  max-width: 1200px;
+}
+
+.orc-comment {
+  position: relative;
+  display: flex;
+  margin: 0 0 8px;
+  border: 1px solid transparent;
+  padding: 4px 0 0;
+}
+
+.orc-comment-stickied {
+  border-color: #98c369;
+  background: #eff7e6;
+}
+
+.orc-comment-midcol {
+  flex: 0 0 24px;
+  width: 24px;
+  margin-right: 4px;
+}
+
+.orc-comment-entry {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.orc-comment-entry > .orc-md {
+  margin: 5px 0 0;
+}
+
+.orc-comment-score {
+  font-weight: bold;
+}
+
+.orc-collapse {
+  border: 0;
+  padding: 0;
+  color: #369 !important;
+  background: transparent;
+  cursor: pointer;
+  font-weight: normal;
+}
+
+.orc-comment-collapsed {
+  margin-bottom: 2px;
+  padding-top: 0;
+}
+
+.orc-child {
+  margin-top: 8px;
+  border-left: 1px dotted #d9e7f5;
+  padding-left: 12px !important;
+}
+
+.orc-more-comments {
+  margin: 5px 0 8px 28px;
+  font-weight: bold;
+}
+
+.orc-more-loading {
+  color: #888;
+}
+
+.orc-more-loading a {
+  color: #888 !important;
+  pointer-events: none;
+}
+
+.orc-more-error a {
+  color: #a00 !important;
+}
+
+.orc-loading-panel {
+  margin: 30px auto;
+  color: #555;
+  font-size: 13px;
+  text-align: center;
+}
+
+.orc-throbber {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid #cee3f8;
+  border-top-color: #369;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: orc-spin 0.8s linear infinite;
+}
+
+@keyframes orc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.orc-fatal {
+  margin-top: 20px;
+  border: 1px solid #ff4500;
+  padding: 12px;
+  background: #fff7f2;
+  font-size: 12px;
+}
+
+.orc-fatal h1 {
+  margin: 0 0 8px !important;
+  font-size: 18px !important;
+  font-weight: normal !important;
+}
+
+.orc-fatal p {
+  margin-bottom: 10px !important;
+}
+
+.orc-native-button {
+  border: 1px solid #888;
+  border-radius: 3px;
+  padding: 3px 8px !important;
+  background: #eee;
+  cursor: pointer;
+}
+
+.orc-footer {
+  clear: both;
+  margin: 60px auto 20px;
+  border: 1px solid #f0f0f0;
+  padding: 10px;
+  color: #808080;
+  text-align: center;
+}
+
+.orc-footer p {
+  margin-top: 5px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orc-throbber,
+  #reddit-classic-root.orc-navigating::before {
+    animation: none;
+  }
+}

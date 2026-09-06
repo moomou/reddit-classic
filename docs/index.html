@@ -1,0 +1,147 @@
+---
+layout: null
+title: Reddit Classic
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="A Firefox extension that gives supported Reddit pages a compact, classic desktop interface."
+    >
+    <meta name="color-scheme" content="light dark">
+    <title>Reddit Classic</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <header class="hero">
+      <nav aria-label="Project links">
+        <a class="wordmark" href="#top" aria-label="Reddit Classic home">
+          <span aria-hidden="true">RC</span>
+          Reddit Classic
+        </a>
+        <a href="{{ site.github.repository_url }}">View source</a>
+      </nav>
+
+      <div class="hero-content" id="top">
+        <p class="eyebrow">Firefox extension</p>
+        <h1>Classic Reddit,<br>without leaving Reddit.</h1>
+        <p class="lede">
+          A compact, desktop-focused reader for subreddit listings and comment
+          threads on <code>www.reddit.com</code>.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#install">Install from source</a>
+          <a class="button secondary" href="#privacy">Read the privacy model</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="purpose-title">
+        <p class="section-label">Purpose</p>
+        <h2 id="purpose-title">The dense reading experience, rebuilt as an extension.</h2>
+        <p class="section-intro">
+          Reddit Classic renders supported subreddit pages with compact rows,
+          clear metadata, threaded discussions, and familiar pagination. It
+          keeps navigation on Reddit and uses Reddit's own public JSON data.
+        </p>
+
+        <div class="feature-grid">
+          <article>
+            <span class="feature-number">01</span>
+            <h3>Compact listings</h3>
+            <p>
+              Browse hot, new, rising, controversial, top, gilded, and search
+              results without the oversized modern feed.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">02</span>
+            <h3>Readable discussions</h3>
+            <p>
+              Follow threaded comments, change sorting, collapse branches, and
+              load additional comments in place.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">03</span>
+            <h3>Native navigation</h3>
+            <p>
+              Move between pages without blanking the current view, while
+              preserving browser back and forward behavior.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">04</span>
+            <h3>Easy escape hatch</h3>
+            <p>
+              Restore the untouched Reddit page immediately whenever the
+              classic view is not what you need.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="privacy" id="privacy" aria-labelledby="privacy-title">
+        <div>
+          <p class="section-label">Privacy by scope</p>
+          <h2 id="privacy-title">No telemetry. No third-party service.</h2>
+        </div>
+        <ul>
+          <li>Runs only on supported <code>www.reddit.com/r/*</code> routes</li>
+          <li>Requests page data only from Reddit</li>
+          <li>Uses the browser's existing Reddit session</li>
+          <li>Stores no browsing history</li>
+        </ul>
+      </section>
+
+      <section id="install" aria-labelledby="install-title">
+        <p class="section-label">Install from source</p>
+        <h2 id="install-title">Build an unsigned Firefox package.</h2>
+        <ol class="steps">
+          <li>
+            <span>1</span>
+            <div>
+              <h3>Build</h3>
+              <pre><code>npm ci
+npm run build</code></pre>
+            </div>
+          </li>
+          <li>
+            <span>2</span>
+            <div>
+              <h3>Load temporarily</h3>
+              <p>
+                Open <code>about:debugging#/runtime/this-firefox</code>, choose
+                <strong>Load Temporary Add-on</strong>, and select
+                <code>extension/manifest.json</code>.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span>3</span>
+            <div>
+              <h3>Browse</h3>
+              <p>Open any supported subreddit listing or comment page.</p>
+            </div>
+          </li>
+        </ol>
+        <p class="requirement">
+          Requires Node.js 20+ to build and Firefox 142+ to run. Permanent
+          installation in release Firefox requires Mozilla signing.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Independent software. Not affiliated with, endorsed by, or sponsored by
+        Reddit.
+      </p>
+      <a href="{{ site.github.repository_url }}">Source and documentation</a>
+    </footer>
+  </body>
+</html>
