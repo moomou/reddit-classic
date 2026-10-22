@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Reddit Classic",
-  "version": "0.1.1",
+  "version": "0.1.5",
   "description": "Render Reddit subreddit listings and comments with the compact old Reddit interface.",
   "host_permissions": [
     "https://www.reddit.com/r/*"

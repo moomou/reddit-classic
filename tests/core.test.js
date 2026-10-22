@@ -9,7 +9,7 @@ test("parses subreddit listing, search, and comment routes", () => {
     kind: "listing",
     subreddit: "soccer",
     sort: "hot",
-    apiPath: "/r/soccer/.json"
+    apiPath: "/r/soccer/hot.json"
   });
 
   assert.equal(
@@ -60,6 +60,23 @@ test("rejects other origins and unsupported or malformed subreddit routes", () =
   for (const value of rejected) {
     assert.equal(core.parseRedditRoute(value), null, value);
   }
+});
+
+test("listing sort parameters select explicit native and JSON routes without losing opaque cursors", () => {
+  const input = "https://www.reddit.com/r/soccer/?sort=new&cursor=opaque%2Fone%3D&t=week&jsc_token=private";
+  const route = core.parseRedditRoute(input);
+  assert.equal(route.sort, "new");
+  const native = new URL(core.buildPageUrl(input));
+  assert.equal(native.pathname, "/r/soccer/new/");
+  assert.equal(native.searchParams.get("cursor"), "opaque/one=");
+  assert.equal(native.searchParams.get("t"), "week");
+  assert.equal(native.searchParams.has("sort"), false);
+  assert.equal(native.searchParams.has("jsc_token"), false);
+  assert.equal(new URL(core.buildApiUrl(route), core.REDDIT_ORIGIN).pathname, "/r/soccer/new.json");
+  assert.equal(core.buildPageUrl("https://www.reddit.com/r/soccer/"),
+    "https://www.reddit.com/r/soccer/hot/");
+  assert.equal(core.buildPageUrl("https://www.reddit.com/r/soccer/hot/?sort=new"),
+    "https://www.reddit.com/r/soccer/hot/");
 });
 
 test("builds API URLs with only supported parameters", () => {

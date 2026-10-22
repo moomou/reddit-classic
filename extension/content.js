@@ -1,14 +1,17 @@
 "use strict";
 
 document.documentElement.classList.add("reddit-classic-loading");
-const BYPASS_STORAGE_KEY = "reddit-classic-bypass-once";
+const EXTENSION_VERSION = browser.runtime.getManifest().version;
 const PAGE_CACHE_LIMIT = 8;
+const NATIVE_DOCUMENT_URL = globalThis.location.href;
 const pageCache = new Map();
 const communityCache = new Map();
 let classicNavigationInterceptorInstalled = false;
 let classicRoot = null;
 let activeNavigation = null;
 let navigationSequence = 0;
+let currentPage = null;
+let nativeLoad = null;
 
 installClassicNavigationInterceptor();
 installHistoryNavigation();
@@ -17,8 +20,8 @@ installHistoryNavigation();
   const core = globalThis.RedditClassicCore;
   const route = core?.parseRedditRoute(globalThis.location.href);
 
-  if (!core || !route || shouldBypassClassic()) {
-    revealCurrentReddit();
+  if (!core || !route) {
+    revealUnsupportedReddit();
     return;
   }
 
@@ -50,7 +53,36 @@ function waitForBody() {
   });
 }
 
-async function fetchPageData(apiUrl, signal) {
+function waitForNativeDocument(signal) {
+  if (document.readyState !== "loading") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const finish = (error) => {
+      document.removeEventListener("DOMContentLoaded", ready);
+      signal?.removeEventListener("abort", abort);
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+    const ready = () => finish();
+    const abort = () => finish(signal.reason);
+    document.addEventListener("DOMContentLoaded", ready, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
+      abort();
+    }
+  });
+}
+
+async function fetchPageData(apiUrl, signal, route, pageUrl, refresh = false) {
+  const page = await fetchNativePageData(route, pageUrl, signal, refresh);
+  if (page) {
+    return page;
+  }
+
   const response = await fetch(apiUrl, {
     credentials: "include",
     headers: {
@@ -59,11 +91,278 @@ async function fetchPageData(apiUrl, signal) {
     signal
   });
 
+  if (response.status === 403) {
+    throw new Error(
+      "Reddit delivered no readable content, and its JSON API returned HTTP 403. " +
+      "The classic view stays active. Reddit may require sign-in or a security check."
+    );
+  }
+
   if (!response.ok) {
     throw new Error(`Reddit returned HTTP ${response.status} for the page data.`);
   }
 
-  return response.json();
+  const data = await response.json();
+  signal?.throwIfAborted();
+  return { data, source: "json" };
+}
+
+function parseNativeHtml(html) {
+  let parsed = new DOMParser().parseFromString(html, "text/html");
+  if (parsed.documentElement?.localName !== "html") {
+    parsed = new DOMParser().parseFromString(
+      `<!doctype html><html><head></head><body>${html}</body></html>`,
+      "text/html"
+    );
+  }
+  return globalThis.RedditClassicCore.preparePageDocument(parsed);
+}
+
+async function fetchNativePageData(route, pageUrl, signal, refresh = false) {
+  signal?.throwIfAborted();
+  const core = globalThis.RedditClassicCore;
+  const target = new URL(core.buildPageUrl(pageUrl));
+  const original = new URL(core.cleanRedditUrl(NATIVE_DOCUMENT_URL));
+  target.hash = "";
+  original.hash = "";
+  let nativeDocument = document;
+
+  if (refresh || target.href !== original.href) {
+    const response = await fetch(target.href, {
+      credentials: "include",
+      headers: { Accept: "text/html" },
+      cache: refresh ? "reload" : "default",
+      signal
+    });
+    if (!response.ok) {
+      throw new Error(`Reddit returned HTTP ${response.status} while loading the page.`);
+    }
+    if (response.url && route.kind === "listing") {
+      const delivered = new URL(response.url);
+      const changedContext = ["sort", "t", "after", "before", "cursor"].some(
+        (key) => delivered.searchParams.get(key) !== target.searchParams.get(key)
+      );
+      if (delivered.origin !== target.origin ||
+          delivered.pathname.toLowerCase() !== target.pathname.toLowerCase() || changedContext) {
+        throw new Error("Reddit redirected away from the requested listing. The classic view will not substitute a different feed.");
+      }
+    }
+    nativeDocument = parseNativeHtml(await response.text());
+  }
+
+  if (nativeDocument === document) {
+    await waitForNativeDocument(signal);
+  }
+  const read = () => {
+    const snapshot = core.preparePageDocument(nativeDocument);
+    const data = core.readPageData(snapshot, route, target.href);
+    const initial = !data && core.readPageLoaders(snapshot, route, target.href).find(
+      (loader) => loader.kind === "feed"
+    );
+    return data || initial ? {
+      data, source: "page", document: snapshot, url: target.href, loadedPartials: new Set()
+    } : null;
+  };
+  let result = read();
+  if (!result && nativeDocument === document && document.querySelector("shreddit-app")) {
+    result = await waitForNativePageData(read, signal);
+  }
+  signal?.throwIfAborted();
+  if (result && route.kind !== "comments") {
+    while ((result.data?.data.children.length ?? 0) < core.LISTING_PAGE_SIZE) {
+      signal?.throwIfAborted();
+      const loader = core.readPageLoaders(result.document, route, target.href).find(
+        (item) => item.kind === "feed" && !result.loadedPartials.has(item.url)
+      );
+      if (!loader) {
+        break;
+      }
+      try {
+        result = await fetchNativeFragment(result, route, loader.key, signal);
+      } catch (error) {
+        if (error.name === "AbortError" || !result.data) {
+          throw error;
+        }
+        signal?.throwIfAborted();
+        console.error("Reddit Classic could not finish loading the page's posts.", error);
+        const count = result.data.data.children.length;
+        result.nativeError = `Only ${core.pluralize(count, "post")} loaded. ` +
+          `More posts could not load: ${error.message} Use next to retry.`;
+        break;
+      }
+    }
+  }
+  if (result && route.kind === "comments" &&
+      !result.data[1].data.children.some((thing) => thing.kind === "t1")) {
+    const initial = core.readPageLoaders(result.document, route, target.href).find(
+      (loader) => loader.kind === "comments" && loader.parentId === `t3_${route.postId}`
+    );
+    if (initial) {
+      try {
+        result = await fetchNativeFragment(result, route, initial.key, signal);
+      } catch (error) {
+        if (error.name === "AbortError") {
+          throw error;
+        }
+        console.error("Reddit Classic could not load the page's comments.", error);
+        result.nativeError = `Comments could not load: ${error.message} Use load more comments to retry.`;
+      }
+    }
+  }
+  return result;
+}
+
+function pageThingNames(data) {
+  const pending = (Array.isArray(data) ? data : [data])
+    .flatMap((listing) => listing?.data?.children || []);
+  const names = new Set();
+  while (pending.length) {
+    const thing = pending.pop();
+    if (thing?.kind === "t1" || thing?.kind === "t3") {
+      names.add(thing.data.name);
+      pending.push(...(thing.data.replies?.data?.children || []));
+    }
+  }
+  return names;
+}
+
+async function fetchNativeFragment(page, route, key, signal) {
+  signal?.throwIfAborted();
+  const core = globalThis.RedditClassicCore;
+  const snapshot = core.preparePageDocument(page.document);
+  const loader = core.readPageLoaders(snapshot, route, page.url).find((item) => item.key === key);
+  if (!loader || page.loadedPartials.has(loader.url)) {
+    throw new Error("This page loader is no longer available. Reload the classic page to retry.");
+  }
+  const response = await fetch(loader.url, {
+    credentials: "include",
+    headers: { Accept: "text/vnd.reddit.partial+html, text/html;q=0.9" },
+    signal
+  });
+  if (!response.ok) {
+    throw new Error(`Reddit returned HTTP ${response.status} while loading more ${loader.kind === "feed" ? "posts" : loader.kind}.`);
+  }
+  if (response.url && response.url !== loader.url) {
+    throw new Error("Reddit redirected the page loader. The classic view will not substitute content from another feed.");
+  }
+  const contentType = response.headers?.get("content-type");
+  if (contentType && !/^(text\/(?:html|vnd\.reddit\.partial\+html)|application\/xhtml\+xml)(?:;|$)/i.test(contentType)) {
+    throw new Error("Reddit returned a non-HTML response for the page loader.");
+  }
+  const fragment = parseNativeHtml(response.status === 204 ? "" : await response.text());
+  signal?.throwIfAborted();
+  if (fragment.querySelector("shreddit-interstitial")) {
+    throw new Error("Reddit requires sign-in or a security check before loading more content.");
+  }
+  const scope = fragment.createElement("div");
+  scope.setAttribute("data-reddit-classic-partial", loader.kind);
+  scope.append(...fragment.body.childNodes);
+  fragment.body.append(scope);
+  const incoming = loader.kind === "feed" ? core.readPageData(fragment, route, page.url) : null;
+  loader.element.replaceWith(
+    ...[...fragment.body.childNodes].map((node) => snapshot.importNode(node, true))
+  );
+  const emptyFeed = page.emptyFeed ||
+    (!page.data && loader.kind === "feed" && response.status === 204);
+  const read = () => {
+    if (route.kind === "comments") {
+      return core.readPageData(snapshot, route, page.url);
+    }
+    const previous = page.data?.data;
+    if (!previous && !incoming && !emptyFeed) {
+      return null;
+    }
+    // Continuation placeholders need not follow the posts they paginate.
+    const children = [...(previous?.children || [])];
+    const seen = new Set(children.map((thing) => thing.data.name));
+    for (const thing of incoming?.data.children || []) {
+      if (!seen.has(thing.data.name)) {
+        seen.add(thing.data.name);
+        children.push(thing);
+      }
+    }
+    return {
+      kind: "Listing",
+      data: {
+        ...previous,
+        ...(loader.kind === "feed" ? incoming?.data || { after: null, native_next: null } : {}),
+        children,
+        dist: children.length,
+        before: previous ? previous.before : incoming?.data.before || null,
+        native_previous: previous ? previous.native_previous : incoming?.data.native_previous || null,
+        native_more: core.readPageLoaders(snapshot, route, page.url)
+          .filter((item) => item.kind === "feed")
+          .map(({ key, url }) => ({ key, url }))
+      }
+    };
+  };
+  const data = read();
+  const previousNames = pageThingNames(page.data);
+  const additional = data && [...pageThingNames(data)].some((name) => !previousNames.has(name));
+  const previousLoaders = new Set(core.readPageLoaders(page.document, route, page.url).map((item) => item.key));
+  const nextLoaders = core.readPageLoaders(snapshot, route, page.url);
+  const nextComments = loader.kind === "comments" && nextLoaders.some(
+    (item) => item.kind === "comments" && !previousLoaders.has(item.key) &&
+      item.url !== loader.url && !page.loadedPartials.has(item.url)
+  );
+  const community = loader.kind === "community" && core.readCommunityData(fragment, route);
+  if (!data || (!additional && !nextComments && !community && response.status !== 204)) {
+    throw new Error("Reddit's page loader returned no additional readable content.");
+  }
+  const loadedPartials = new Set([...page.loadedPartials, loader.url]);
+  for (const next of nextLoaders) {
+    if (loadedPartials.has(next.url)) {
+      console.warn("Reddit repeated a page loader; ignoring the repeated link.");
+      next.element.remove();
+    }
+  }
+  return {
+    ...page,
+    data: read(),
+    document: snapshot,
+    loadedPartials,
+    emptyFeed
+  };
+}
+
+function waitForNativePageData(read, signal) {
+  return new Promise((resolve, reject) => {
+    const finish = (error, data) => {
+      observer.disconnect();
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      if (error) {
+        reject(error);
+      } else {
+        resolve(data);
+      }
+    };
+    const abort = () => finish(signal.reason);
+    const observer = new MutationObserver(() => {
+      try {
+        const data = read();
+        if (data) {
+          finish(null, data);
+        }
+      } catch (error) {
+        finish(error);
+      }
+    });
+    const timeout = setTimeout(() => finish(null, null), 4000);
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        "post-title", "permalink", "score", "comment-count",
+        "created-timestamp", "created", "thingid"
+      ]
+    });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
+      abort();
+    }
+  });
 }
 
 async function fetchCommunity(subreddit, signal) {
@@ -101,17 +400,23 @@ async function fetchCommunity(subreddit, signal) {
 
 async function navigateClassic(
   destination,
-  { historyMode = "push", initial = false, scrollY = 0 } = {}
+  { historyMode = "push", initial = false, scrollY = 0, refresh = false } = {}
 ) {
   const core = globalThis.RedditClassicCore;
-  const cleanedUrl = core.cleanRedditUrl(destination, globalThis.location.origin);
+  const cleanedUrl = core.buildPageUrl(destination, globalThis.location.origin);
   const route = cleanedUrl ? core.parseRedditRoute(cleanedUrl) : null;
 
-  if (!route || !classicRoot) {
+  if (!route) {
     leaveClassic(destination);
     return false;
   }
 
+  if (!classicRoot) {
+    console.error("Reddit Classic cannot navigate before the classic view is ready.");
+    return false;
+  }
+
+  cancelNativeLoad();
   activeNavigation?.controller.abort();
   const navigation = {
     id: ++navigationSequence,
@@ -123,26 +428,31 @@ async function navigateClassic(
 
   const targetUrl = new URL(cleanedUrl);
   const apiUrl = core.buildApiUrl(route, targetUrl.search);
+  if (refresh) {
+    communityCache.delete(route.subreddit.toLowerCase());
+  }
 
   try {
-    const [pageData, communityResult] = await Promise.all([
-      getPageData(apiUrl, navigation.controller.signal),
-      getCommunityData(route.subreddit, navigation.controller.signal)
-    ]);
+    const pageResult = await getPageData(
+      apiUrl, navigation.controller.signal, route, targetUrl.href, refresh
+    );
+    const communityResult = await getCommunityData(route, navigation.controller.signal, pageResult);
 
     if (activeNavigation?.id !== navigation.id) {
       return false;
     }
 
+    currentPage = { route, result: pageResult, url: targetUrl.href };
     updateHistory(targetUrl, historyMode, scrollY);
     renderApplication(
       classicRoot,
       route,
-      pageData,
+      pageResult.data,
       communityResult,
-      targetUrl.href
+      targetUrl.href,
+      pageResult.nativeError
     );
-    document.title = buildDocumentTitle(route, pageData, communityResult.data);
+    document.title = buildDocumentTitle(route, pageResult.data, communityResult.data);
     globalThis.scrollTo(0, scrollY);
     return true;
   } catch (error) {
@@ -152,9 +462,9 @@ async function navigateClassic(
 
     console.error("Reddit Classic could not render this page.", error);
     if (initial) {
-      renderFatalError(classicRoot, route, error);
+      renderFatalError(classicRoot, route, error, targetUrl.href);
     } else {
-      showNavigationError(error);
+      showNavigationError(error, targetUrl.href);
     }
     return false;
   } finally {
@@ -165,23 +475,53 @@ async function navigateClassic(
   }
 }
 
-async function getPageData(apiUrl, signal) {
-  if (pageCache.has(apiUrl)) {
-    return pageCache.get(apiUrl);
+async function getPageData(apiUrl, signal, route, pageUrl, refresh = false) {
+  signal?.throwIfAborted();
+  const url = new URL(globalThis.RedditClassicCore.buildPageUrl(pageUrl));
+  url.hash = "";
+  const cacheKey = url.href;
+  if (refresh) {
+    pageCache.delete(cacheKey);
+  }
+  if (pageCache.has(cacheKey)) {
+    return pageCache.get(cacheKey);
   }
 
-  const data = await fetchPageData(apiUrl, signal);
-  setBoundedCache(pageCache, apiUrl, data);
+  const data = await fetchPageData(apiUrl, signal, route, pageUrl, refresh);
+  signal?.throwIfAborted();
+  setBoundedCache(pageCache, cacheKey, data);
   return data;
 }
 
-async function getCommunityData(subreddit, signal) {
-  const cacheKey = subreddit.toLowerCase();
+async function getCommunityData(route, signal, page) {
+  const core = globalThis.RedditClassicCore;
+  if (page.source === "page") {
+    let data = core.readCommunityData(page.document, route);
+    const loader = core.readPageLoaders(page.document, route, page.url).find(
+      (item) => item.kind === "community"
+    );
+    if (loader) {
+      try {
+        const updated = await fetchNativeFragment(page, route, loader.key, signal);
+        signal?.throwIfAborted();
+        Object.assign(page, updated);
+        data = core.readCommunityData(page.document, route);
+      } catch (error) {
+        if (error.name === "AbortError") {
+          throw error;
+        }
+        console.error("Reddit Classic could not load the page's community details.", error);
+        return { data, error: `Community details could not load: ${error.message}` };
+      }
+    }
+    return { data, error: null };
+  }
+  const cacheKey = route.subreddit.toLowerCase();
   if (communityCache.has(cacheKey)) {
     return communityCache.get(cacheKey);
   }
 
-  const result = await fetchCommunity(subreddit, signal);
+  const result = await fetchCommunity(route.subreddit, signal);
   setBoundedCache(communityCache, cacheKey, result);
   return result;
 }
@@ -227,7 +567,7 @@ function setNavigationPending(pending) {
   classicRoot.setAttribute("aria-busy", String(pending));
 }
 
-function showNavigationError(error) {
+function showNavigationError(error, destination) {
   if (!classicRoot) {
     return;
   }
@@ -238,13 +578,49 @@ function showNavigationError(error) {
       class: "orc-navigation-error",
       role: "alert"
     },
-    `Couldn't load that page: ${error.message}`
+    `Couldn't load that page: ${error.message} `,
+    buildRetryButton(destination)
   );
   classicRoot.prepend(notice);
 }
 
 function clearNavigationError() {
   classicRoot?.querySelector(".orc-navigation-error")?.remove();
+}
+
+function buildRetryButton(destination) {
+  return element(
+    "button",
+    {
+      type: "button",
+      class: "orc-native-button",
+      "data-retry-classic": destination
+    },
+    "Retry in classic view"
+  );
+}
+
+async function retryClassic(destination) {
+  const core = globalThis.RedditClassicCore;
+  const cleanedUrl = core.cleanRedditUrl(destination, globalThis.location.origin);
+  const route = cleanedUrl ? core.parseRedditRoute(cleanedUrl) : null;
+  if (!route || !classicRoot) {
+    console.error("Reddit Classic cannot retry an unsupported or uninitialized page.");
+    return false;
+  }
+
+  const target = new URL(cleanedUrl);
+  const current = new URL(core.cleanRedditUrl(globalThis.location.href));
+  target.hash = "";
+  current.hash = "";
+  const samePage = target.href === current.href;
+
+  return navigateClassic(cleanedUrl, {
+    historyMode: samePage ? "replace" : "push",
+    initial: Boolean(classicRoot.querySelector(".orc-fatal")),
+    scrollY: samePage ? globalThis.scrollY : 0,
+    refresh: true
+  });
 }
 
 function renderLoading(root, route) {
@@ -259,12 +635,22 @@ function renderLoading(root, route) {
   );
 }
 
-function renderApplication(root, route, pageData, communityResult, pageUrl) {
+function renderApplication(root, route, pageData, communityResult, pageUrl, pageError) {
   const community = communityResult.data;
   const content =
     route.kind === "comments"
       ? buildCommentsPage(route, pageData)
       : buildListingPage(route, pageData, pageUrl);
+
+  if (pageError) {
+    content.prepend(
+      element(
+        "div",
+        { class: "orc-infobar", role: "alert" },
+        pageError
+      )
+    );
+  }
 
   root.replaceChildren(
     buildHeader(route),
@@ -277,7 +663,7 @@ function renderApplication(root, route, pageData, communityResult, pageUrl) {
 function buildHeader(route) {
   const subredditPath = `/r/${encodeURIComponent(route.subreddit)}`;
   const tabs = [
-    ["hot", "hot", `${subredditPath}/`],
+    ["hot", "hot", `${subredditPath}/hot/`],
     ["new", "new", `${subredditPath}/new/`],
     ["rising", "rising", `${subredditPath}/rising/`],
     ["controversial", "controversial", `${subredditPath}/controversial/`],
@@ -361,17 +747,7 @@ function buildHeader(route) {
         { class: "orc-userbar" },
         "Want to join? ",
         element("a", { href: loginUrl() }, "Log in or sign up"),
-        " in seconds.",
-        separator("|"),
-        element(
-          "button",
-          {
-            class: "orc-link-button",
-            type: "button",
-            "data-show-current": "true"
-          },
-          "new reddit"
-        )
+        " in seconds."
       )
     )
   );
@@ -423,7 +799,7 @@ function buildSidebar(route, community, communityError) {
         "div",
         { class: "orc-subscribe-row" },
         element("a", { class: "orc-join", href: loginUrl() }, "join"),
-        community
+        Number.isFinite(community?.subscribers)
           ? element(
               "span",
               { class: "orc-subscribers" },
@@ -436,7 +812,7 @@ function buildSidebar(route, community, communityError) {
             )
           : null
       ),
-      community?.accounts_active
+      Number.isFinite(community?.accounts_active)
         ? element(
             "div",
             { class: "orc-active-count" },
@@ -448,13 +824,27 @@ function buildSidebar(route, community, communityError) {
             " users here now"
           )
         : null,
+      Number.isFinite(community?.weekly_active_users)
+        ? element(
+            "p",
+            { class: "orc-weekly-active" },
+            `${globalThis.RedditClassicCore.formatNumber(community.weekly_active_users)} weekly active users`
+          )
+        : null,
+      Number.isFinite(community?.weekly_contributions)
+        ? element(
+            "p",
+            { class: "orc-weekly-contributions" },
+            `${globalThis.RedditClassicCore.formatNumber(community.weekly_contributions)} weekly contributions`
+          )
+        : null,
       community?.public_description
         ? element("p", { class: "orc-public-description" }, community.public_description)
         : null,
       community?.description_html
         ? buildMarkdown(community.description_html, "orc-sidebar-description")
         : null,
-      community
+      Number.isFinite(community?.created_utc)
         ? element(
             "p",
             { class: "orc-community-age" },
@@ -547,12 +937,12 @@ function buildSearchSummary(route, listing) {
 }
 
 function buildNextPrevious(listing, pageUrl) {
-  const urls = globalThis.RedditClassicCore.buildPaginationUrls(
-    pageUrl,
-    listing
-  );
+  const urls = Object.hasOwn(listing, "native_more")
+    ? { previous: listing.native_previous, next: listing.native_next }
+    : globalThis.RedditClassicCore.buildPaginationUrls(pageUrl, listing);
+  const more = !urls.next ? listing.native_more?.[0] : null;
 
-  if (!urls.previous && !urls.next) {
+  if (!urls.previous && !urls.next && !more) {
     return element("div", { class: "orc-nav-buttons orc-nav-buttons-empty" });
   }
 
@@ -563,8 +953,20 @@ function buildNextPrevious(listing, pageUrl) {
     urls.previous
       ? element("a", { href: urls.previous, rel: "prev" }, "‹ prev")
       : null,
-    urls.previous && urls.next ? separator(" ") : null,
-    urls.next ? element("a", { href: urls.next, rel: "next" }, "next ›") : null
+    urls.previous && (urls.next || more) ? separator(" ") : null,
+    urls.next ? element("a", { href: urls.next, rel: "next" }, "next ›") : null,
+    more
+      ? element(
+          "button",
+          {
+            type: "button",
+            class: "orc-native-button",
+            "data-native-more": more.key,
+            "aria-label": "Load more posts"
+          },
+          "next ›"
+        )
+      : null
   );
 }
 
@@ -592,10 +994,9 @@ function buildCommentsPage(route, payload) {
         element(
           "span",
           null,
-          `all ${globalThis.RedditClassicCore.pluralize(
-            post.num_comments,
-            "comment"
-          )}`
+          Number.isFinite(post.num_comments)
+            ? `all ${commentCountLabel(post.num_comments)}`
+            : "comments"
         )
       ),
       buildCommentSort(route),
@@ -650,12 +1051,13 @@ function buildCommentNode(node, route) {
   }
 
   if (node.kind === "more") {
-    const count = node.data.count || node.data.children?.length || 0;
+    const count = Number.isFinite(node.data.count) ? node.data.count : node.data.children?.length;
     return element(
       "div",
       {
         class: "orc-more-comments",
-        "data-more-container": "true"
+        "data-more-container": "true",
+        "data-native-loader": node.data.native_key || null
       },
       element(
         "a",
@@ -664,12 +1066,15 @@ function buildCommentNode(node, route) {
             route.postId
           )}/`,
           "data-load-more": "true",
+          "data-native-more": node.data.native_key || null,
           "data-children": (node.data.children || []).join(","),
           "data-post-id": route.postId,
           "data-subreddit": route.subreddit,
           "data-sort": route.sort
         },
-        `load more comments (${globalThis.RedditClassicCore.formatNumber(count)} replies)`
+        Number.isFinite(count)
+          ? `load more comments (${globalThis.RedditClassicCore.formatNumber(count)} replies)`
+          : "load more comments"
       )
     );
   }
@@ -686,7 +1091,8 @@ function buildCommentNode(node, route) {
     "article",
     {
       class: `orc-comment${comment.stickied ? " orc-comment-stickied" : ""}`,
-      id: `thing_t1_${comment.id}`
+      id: `thing_t1_${comment.id}`,
+      "data-fullname": comment.name || `t1_${comment.id}`
     },
     element(
       "div",
@@ -723,17 +1129,12 @@ function buildCommentNode(node, route) {
         element(
           "span",
           { class: "orc-comment-score" },
-          globalThis.RedditClassicCore.pluralize(comment.score, "point")
+          Number.isFinite(comment.score)
+            ? globalThis.RedditClassicCore.pluralize(comment.score, "point")
+            : "score unavailable"
         ),
         " ",
-        element(
-          "time",
-          {
-            datetime: new Date(comment.created_utc * 1000).toISOString(),
-            title: new Date(comment.created_utc * 1000).toLocaleString()
-          },
-          globalThis.RedditClassicCore.formatRelativeTime(comment.created_utc)
-        ),
+        buildTimestamp(comment.created_utc),
         comment.stickied
           ? element("span", { class: "orc-stickied-tagline" }, " - stickied comment")
           : null
@@ -794,9 +1195,11 @@ function buildPost(post, rank, expandedPage) {
         "div",
         {
           class: "orc-score",
-          title: `${core.formatNumber(post.score)} points`
+          title: Number.isFinite(post.score)
+            ? `${core.formatNumber(post.score)} points`
+            : "Score unavailable"
         },
-        core.formatScore(post.score)
+        Number.isFinite(post.score) ? core.formatScore(post.score) : "?"
       ),
       voteButton("down", post.permalink)
     ),
@@ -852,7 +1255,9 @@ function buildPost(post, rank, expandedPage) {
         post.stickied
           ? element("span", { class: "orc-stickied-tagline" }, "stickied post")
           : "submitted",
-        post.stickied ? " " : ` ${core.formatRelativeTime(post.created_utc)} `,
+        " ",
+        post.stickied ? null : buildTimestamp(post.created_utc),
+        post.stickied ? null : " ",
         "by ",
         authorLink(post.author),
         post.author_flair_text
@@ -862,11 +1267,12 @@ function buildPost(post, rank, expandedPage) {
               core.stripFlairEmoji(post.author_flair_text)
             )
           : null,
-        post.stickied ? ` ${core.formatRelativeTime(post.created_utc)}` : null
+        post.stickied ? " " : null,
+        post.stickied ? buildTimestamp(post.created_utc) : null
       ),
       buildFlatList([
         [
-          core.pluralize(post.num_comments, "comment"),
+          commentCountLabel(post.num_comments),
           commentUrl,
           "orc-comments-link"
         ],
@@ -939,9 +1345,12 @@ function getPostExpando(post, expandedPage) {
     return { type: "video", url: videoUrl };
   }
 
-  if (post.is_gallery && post.media_metadata) {
-    const images = Object.values(post.media_metadata)
-      .map((item) => core.safeHttpUrl(item?.s?.u))
+  if (post.is_gallery) {
+    const sources = post.media_metadata
+      ? Object.values(post.media_metadata).map((item) => item?.s?.u)
+      : (post.preview?.images || []).map((item) => item?.source?.url);
+    const images = sources
+      .map((url) => core.safeHttpUrl(url))
       .filter(Boolean);
     if (images.length) {
       return { type: "gallery", images };
@@ -1023,6 +1432,9 @@ function buildFlatList(items) {
 }
 
 function authorLink(author) {
+  if (author === null || author === undefined) {
+    return element("span", { class: "orc-deleted-author" }, "author unavailable");
+  }
   if (!author || author === "[deleted]") {
     return element("span", { class: "orc-deleted-author" }, "[deleted]");
   }
@@ -1031,6 +1443,24 @@ function authorLink(author) {
     "a",
     { class: "orc-author", href: `/user/${encodeURIComponent(author)}/` },
     author
+  );
+}
+
+function commentCountLabel(count) {
+  return Number.isFinite(count)
+    ? globalThis.RedditClassicCore.pluralize(count, "comment")
+    : "comments";
+}
+
+function buildTimestamp(timestamp) {
+  if (!Number.isFinite(timestamp)) {
+    return element("span", null, "time unavailable");
+  }
+  const date = new Date(timestamp * 1000);
+  return element(
+    "time",
+    { datetime: date.toISOString(), title: date.toLocaleString() },
+    globalThis.RedditClassicCore.formatRelativeTime(timestamp)
   );
 }
 
@@ -1130,10 +1560,17 @@ function escapeAsParagraph(value) {
 
 function installInteractions(root) {
   root.addEventListener("click", (event) => {
-    const showCurrent = event.target.closest("[data-show-current]");
-    if (showCurrent) {
+    const nativeMore = event.target.closest("[data-native-more]");
+    if (nativeMore) {
       event.preventDefault();
-      showNewReddit();
+      loadNativeMore(nativeMore);
+      return;
+    }
+
+    const retry = event.target.closest("button[data-retry-classic]");
+    if (retry) {
+      event.preventDefault();
+      retryClassic(retry.dataset.retryClassic);
       return;
     }
 
@@ -1215,6 +1652,13 @@ function installClassicNavigationInterceptor() {
         return;
       }
 
+      if (anchor.matches("[data-native-more]")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        loadNativeMore(anchor);
+        return;
+      }
+
       if (anchor.matches("[data-load-more]")) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1276,40 +1720,123 @@ function installHistoryNavigation() {
 }
 
 function leaveClassic(url) {
+  cancelNativeLoad();
   activeNavigation?.controller.abort();
   globalThis.location.assign(url);
 }
 
-function showNewReddit() {
-  activeNavigation?.controller.abort();
-  const target =
-    globalThis.RedditClassicCore.cleanRedditUrl(globalThis.location.href) ||
-    globalThis.location.href;
-
-  try {
-    sessionStorage.setItem(BYPASS_STORAGE_KEY, target);
-  } catch (error) {
-    console.warn("Reddit Classic could not persist the one-time bypass.", error);
+function setNativeControlsPending(pending) {
+  for (const control of classicRoot.querySelectorAll("[data-native-more]")) {
+    if (pending) {
+      control.setAttribute("aria-disabled", "true");
+    } else {
+      control.removeAttribute("aria-disabled");
+    }
   }
-
-  globalThis.location.reload();
 }
 
-function shouldBypassClassic() {
-  try {
-    const bypassUrl = sessionStorage.getItem(BYPASS_STORAGE_KEY);
-    sessionStorage.removeItem(BYPASS_STORAGE_KEY);
-    const currentUrl =
-      globalThis.RedditClassicCore?.cleanRedditUrl(globalThis.location.href) ||
-      globalThis.location.href;
-    return bypassUrl === currentUrl;
-  } catch (error) {
-    console.warn("Reddit Classic could not read the one-time bypass.", error);
+function cancelNativeLoad() {
+  if (!nativeLoad) {
+    return;
+  }
+  nativeLoad.controller.abort();
+  nativeLoad.link.textContent = nativeLoad.text;
+  nativeLoad.container.classList.remove("orc-more-loading");
+  nativeLoad = null;
+  setNativeControlsPending(false);
+}
+
+function reconcileNativeContent(route, data, pageUrl) {
+  const previousContent = classicRoot.querySelector("main.orc-content");
+  const nextContent = route.kind === "comments"
+    ? buildCommentsPage(route, data)
+    : buildListingPage(route, data, pageUrl);
+  const selector = "[data-fullname], [data-native-loader]";
+  const key = (node) => node.dataset.fullname || node.dataset.nativeLoader;
+  const existing = new Map(
+    [...previousContent.querySelectorAll(selector)].map(
+      (node) => [key(node), node]
+    )
+  );
+  for (const fresh of [...nextContent.querySelectorAll(selector)].reverse()) {
+    const previous = existing.get(key(fresh));
+    if (!previous) {
+      continue;
+    }
+    if (fresh.classList.contains("orc-comment")) {
+      const oldEntry = previous.querySelector(":scope > .orc-comment-entry");
+      const oldReplies = oldEntry.querySelector(":scope > .orc-child");
+      const newReplies = fresh.querySelector(":scope > .orc-comment-entry > .orc-child");
+      if (oldReplies && newReplies) {
+        oldReplies.replaceChildren(...newReplies.childNodes);
+      } else if (newReplies) {
+        newReplies.hidden = previous.classList.contains("orc-comment-collapsed");
+        oldEntry.append(newReplies);
+      } else {
+        oldReplies?.remove();
+      }
+    }
+    fresh.replaceWith(previous);
+  }
+  previousContent.replaceWith(nextContent);
+}
+
+async function loadNativeMore(link) {
+  if (nativeLoad || activeNavigation || link.getAttribute("aria-disabled") === "true") {
     return false;
+  }
+  if (!currentPage || currentPage.result.source !== "page" || !classicRoot.contains(link)) {
+    console.error("Reddit Classic cannot use a loader from an inactive page.");
+    return false;
+  }
+  const page = currentPage;
+  const container = link.closest("[data-more-container]") || link.parentElement;
+  link.dataset.nativeLabel ||= link.textContent;
+  const load = {
+    controller: new AbortController(),
+    link, container, text: link.dataset.nativeLabel
+  };
+  nativeLoad = load;
+  setNativeControlsPending(true);
+  setNavigationPending(true);
+  container.classList.remove("orc-more-error");
+  container.classList.add("orc-more-loading");
+  link.textContent = "loading more...";
+
+  try {
+    const updated = await fetchNativeFragment(
+      page.result, page.route, link.dataset.nativeMore, load.controller.signal
+    );
+    if (nativeLoad !== load || currentPage !== page) {
+      return false;
+    }
+    reconcileNativeContent(page.route, updated.data, page.url);
+    Object.assign(page.result, updated, { nativeError: null });
+    return true;
+  } catch (error) {
+    if (error.name === "AbortError" || load.controller.signal.aborted ||
+        nativeLoad !== load || currentPage !== page) {
+      return false;
+    }
+    console.error("Reddit Classic could not load the page's additional content.", error);
+    container.classList.remove("orc-more-loading");
+    container.classList.add("orc-more-error");
+    link.textContent = `${load.text} - retry`;
+    link.title = error.message;
+    return false;
+  } finally {
+    if (nativeLoad === load) {
+      nativeLoad = null;
+      setNativeControlsPending(false);
+      setNavigationPending(false);
+    }
   }
 }
 
 async function loadMoreComments(link) {
+  if (link.hasAttribute("data-native-more")) {
+    return loadNativeMore(link);
+  }
   const container = link.closest("[data-more-container]");
   const childIds = (link.dataset.children || "").split(",").filter(Boolean);
   const route = {
@@ -1428,24 +1955,18 @@ function toggleComment(button) {
   button.setAttribute("aria-expanded", String(collapsed));
 }
 
-function renderFatalError(root, route, error) {
+function renderFatalError(root, route, error, destination) {
   root.replaceChildren(
     buildHeader(route),
+    buildSidebar(route, null, null),
     element(
       "main",
-      { class: "orc-content orc-fatal" },
-      element("h1", null, "Reddit Classic could not load this page"),
+      { class: "orc-content orc-fatal", role: "alert" },
+      element("h1", null, `Reddit Classic v${EXTENSION_VERSION} could not load this page`),
       element("p", null, error?.message || "An unknown error occurred."),
-      element(
-        "button",
-        {
-          type: "button",
-          class: "orc-native-button",
-          "data-show-current": "true"
-        },
-        "Show current Reddit"
-      )
-    )
+      buildRetryButton(destination)
+    ),
+    buildFooter()
   );
 }
 
@@ -1462,7 +1983,11 @@ function buildFooter() {
       separator("|"),
       element("a", { href: "https://www.redditinc.com/policies/user-agreement" }, "user agreement")
     ),
-    element("p", null, "Reddit Classic changes presentation only. Content remains provided by Reddit.")
+    element(
+      "p",
+      null,
+      `Reddit Classic v${EXTENSION_VERSION} changes presentation only. Content remains provided by Reddit.`
+    )
   );
 }
 
@@ -1503,7 +2028,7 @@ function activateClassicView() {
   document.documentElement.classList.add("reddit-classic-active");
 }
 
-function revealCurrentReddit() {
+function revealUnsupportedReddit() {
   document.documentElement.classList.remove(
     "reddit-classic-loading",
     "reddit-classic-active"

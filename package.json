@@ -1,6 +1,6 @@
 {
   "name": "reddit-classic-firefox",
-  "version": "0.1.1",
+  "version": "0.1.5",
   "private": true,
   "description": "A Firefox extension that renders modern Reddit subreddit pages in the classic old Reddit interface.",
   "scripts": {
@@ -10,6 +10,7 @@
     "build": "npm test && npm run lint && web-ext build --source-dir extension --artifacts-dir dist --overwrite-dest"
   },
   "devDependencies": {
+    "linkedom": "0.18.12",
     "web-ext": "10.6.0"
   }
 }

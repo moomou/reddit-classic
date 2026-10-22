@@ -46,7 +46,16 @@ title: Reddit Classic
         <p class="section-intro">
           Reddit Classic renders supported subreddit pages with compact rows,
           clear metadata, threaded discussions, and familiar pagination. It
-          keeps navigation on Reddit and uses Reddit's own public JSON data.
+          keeps navigation on Reddit and renders content from the normal page.
+          Pagination and additional comments use the page's own HTML loaders,
+          without requiring Reddit's JSON API for readable pages.
+          Small initial feed batches are filled toward 25 posts rather than
+          treated as complete pages.
+          Hot uses the explicit Hot page, not a remembered default feed.
+          Listing continuations must match the requested sort and time window,
+          and Reddit's feed order is preserved.
+          Available content depends on what Reddit delivers; its sign-in and
+          security checks still apply.
         </p>
 
         <div class="feature-grid">
@@ -76,10 +85,10 @@ title: Reddit Classic
           </article>
           <article>
             <span class="feature-number">04</span>
-            <h3>Easy escape hatch</h3>
+            <h3>Always classic</h3>
             <p>
-              Restore the untouched Reddit page immediately whenever the
-              classic view is not what you need.
+              Loading, blocked-access, and error states stay in the classic
+              interface. Retry without switching to modern Reddit.
             </p>
           </article>
         </div>
