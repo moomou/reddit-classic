@@ -172,7 +172,7 @@ async function fetchNativePageData(route, pageUrl, signal, refresh = false) {
     while ((result.data?.data.children.length ?? 0) < core.LISTING_PAGE_SIZE) {
       signal?.throwIfAborted();
       const loader = core.readPageLoaders(result.document, route, target.href).find(
-        (item) => item.kind === "feed" && !result.loadedPartials.has(item.url)
+        (item) => item.kind === "feed" && !result.loadedPartials.has(item.requestKey || item.url)
       );
       if (!loader) {
         break;
@@ -192,20 +192,71 @@ async function fetchNativePageData(route, pageUrl, signal, refresh = false) {
       }
     }
   }
-  if (result && route.kind === "comments" &&
-      !result.data[1].data.children.some((thing) => thing.kind === "t1")) {
-    const initial = core.readPageLoaders(result.document, route, target.href).find(
-      (loader) => loader.kind === "comments" && loader.parentId === `t3_${route.postId}`
-    );
-    if (initial) {
-      try {
-        result = await fetchNativeFragment(result, route, initial.key, signal);
-      } catch (error) {
-        if (error.name === "AbortError") {
-          throw error;
+  if (result && route.kind === "comments") {
+    const postName = `t3_${route.postId}`;
+    const hasComments = (data) =>
+      Boolean(data?.[1]?.data?.children?.some((thing) => thing.kind === "t1"));
+    const findInitialCommentsLoader = (doc) =>
+      core.readPageLoaders(doc, route, target.href).find(
+        (loader) => loader.kind === "comments" &&
+          loader.parentId?.toLowerCase() === postName
+      );
+    if (!hasComments(result.data) && !findInitialCommentsLoader(result.document) &&
+        nativeDocument === document && document.querySelector("shreddit-app") &&
+        document.querySelector('suspense-placeholder[name^="TopComments"]')) {
+      const hydrated = await waitForNativePageData(() => {
+        const next = read();
+        return next && (hasComments(next.data) || findInitialCommentsLoader(next.document))
+          ? next
+          : null;
+      }, signal, 1500);
+      if (hydrated) {
+        result = hydrated;
+      }
+    }
+    if (!hasComments(result.data)) {
+      let initial = findInitialCommentsLoader(result.document);
+      if (!initial) {
+        const post = result.data[0].data.children[0].data;
+        const expectsComments = (post.num_comments === null || post.num_comments > 0) &&
+          Boolean(
+            post.num_comments > 0 ||
+            result.document.querySelector(
+              'suspense-placeholder[name^="TopComments"], shreddit-comment-tree, [id^="comment-tree-content-anchor-"]'
+            )
+          );
+        const fallbackUrl = expectsComments
+          ? core.buildCommentsPartialUrl(route, target.href)
+          : null;
+        if (fallbackUrl) {
+          const partial = result.document.createElement("faceplate-partial");
+          partial.setAttribute("src", fallbackUrl);
+          const anchor =
+            result.document.querySelector('suspense-placeholder[name^="TopComments"]') ||
+            result.document.querySelector(`[id="comment-tree-content-anchor-${route.postId}"]`) ||
+            [...result.document.querySelectorAll("shreddit-comment-tree")].find((tree) => {
+              const treePost = tree.getAttribute("post-id") || tree.getAttribute("postid") || tree.getAttribute("postId");
+              return !treePost || treePost.toLowerCase() === postName;
+            });
+          if (anchor) {
+            anchor.replaceWith(partial);
+          } else {
+            result.document.body.append(partial);
+          }
+          result.data = core.readPageData(result.document, route, target.href);
+          initial = findInitialCommentsLoader(result.document);
         }
-        console.error("Reddit Classic could not load the page's comments.", error);
-        result.nativeError = `Comments could not load: ${error.message} Use load more comments to retry.`;
+      }
+      if (initial) {
+        try {
+          result = await fetchNativeFragment(result, route, initial.key, signal);
+        } catch (error) {
+          if (error.name === "AbortError") {
+            throw error;
+          }
+          console.error("Reddit Classic could not load the page's comments.", error);
+          result.nativeError = `Comments could not load: ${error.message} Use load more comments to retry.`;
+        }
       }
     }
   }
@@ -231,14 +282,23 @@ async function fetchNativeFragment(page, route, key, signal) {
   const core = globalThis.RedditClassicCore;
   const snapshot = core.preparePageDocument(page.document);
   const loader = core.readPageLoaders(snapshot, route, page.url).find((item) => item.key === key);
-  if (!loader || page.loadedPartials.has(loader.url)) {
+  const requestKey = loader ? (loader.requestKey || loader.url) : null;
+  if (!loader || page.loadedPartials.has(requestKey)) {
     throw new Error("This page loader is no longer available. Reload the classic page to retry.");
   }
-  const response = await fetch(loader.url, {
+  const method = loader.method || "GET";
+  const headers = { Accept: "text/vnd.reddit.partial+html, text/html;q=0.9" };
+  const fetchOptions = {
     credentials: "include",
-    headers: { Accept: "text/vnd.reddit.partial+html, text/html;q=0.9" },
+    headers,
     signal
-  });
+  };
+  if (method === "POST") {
+    headers["Content-Type"] = "application/x-www-form-urlencoded";
+    fetchOptions.method = "POST";
+    fetchOptions.body = loader.body || "";
+  }
+  const response = await fetch(loader.url, fetchOptions);
   if (!response.ok) {
     throw new Error(`Reddit returned HTTP ${response.status} while loading more ${loader.kind === "feed" ? "posts" : loader.kind}.`);
   }
@@ -301,17 +361,24 @@ async function fetchNativeFragment(page, route, key, signal) {
   const additional = data && [...pageThingNames(data)].some((name) => !previousNames.has(name));
   const previousLoaders = new Set(core.readPageLoaders(page.document, route, page.url).map((item) => item.key));
   const nextLoaders = core.readPageLoaders(snapshot, route, page.url);
-  const nextComments = loader.kind === "comments" && nextLoaders.some(
-    (item) => item.kind === "comments" && !previousLoaders.has(item.key) &&
-      item.url !== loader.url && !page.loadedPartials.has(item.url)
-  );
+  const nextComments = loader.kind === "comments" && nextLoaders.some((item) => {
+    const itemRequestKey = item.requestKey || item.url;
+    return item.kind === "comments" && !previousLoaders.has(item.key) &&
+      itemRequestKey !== requestKey && !page.loadedPartials.has(itemRequestKey);
+  });
+  const emptyCommentTree = loader.kind === "comments" &&
+    !page.data?.[1]?.data?.children?.some((thing) => thing.kind === "t1") &&
+    [...fragment.querySelectorAll("shreddit-comment-tree")].some((tree) => {
+      const treePost = tree.getAttribute("post-id") || tree.getAttribute("postid") || tree.getAttribute("postId");
+      return !treePost || treePost.toLowerCase() === `t3_${route.postId}`;
+    });
   const community = loader.kind === "community" && core.readCommunityData(fragment, route);
-  if (!data || (!additional && !nextComments && !community && response.status !== 204)) {
+  if (!data || (!additional && !nextComments && !emptyCommentTree && !community && response.status !== 204)) {
     throw new Error("Reddit's page loader returned no additional readable content.");
   }
-  const loadedPartials = new Set([...page.loadedPartials, loader.url]);
+  const loadedPartials = new Set([...page.loadedPartials, requestKey]);
   for (const next of nextLoaders) {
-    if (loadedPartials.has(next.url)) {
+    if (loadedPartials.has(next.requestKey || next.url)) {
       console.warn("Reddit repeated a page loader; ignoring the repeated link.");
       next.element.remove();
     }
@@ -325,7 +392,7 @@ async function fetchNativeFragment(page, route, key, signal) {
   };
 }
 
-function waitForNativePageData(read, signal) {
+function waitForNativePageData(read, signal, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const finish = (error, data) => {
       observer.disconnect();
@@ -348,7 +415,7 @@ function waitForNativePageData(read, signal) {
         finish(error);
       }
     });
-    const timeout = setTimeout(() => finish(null, null), 4000);
+    const timeout = setTimeout(() => finish(null, null), timeoutMs);
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,
@@ -1073,7 +1140,11 @@ function buildCommentNode(node, route) {
           "data-sort": route.sort
         },
         Number.isFinite(count)
-          ? `load more comments (${globalThis.RedditClassicCore.formatNumber(count)} replies)`
+          ? `load more comments (${
+              node.data.parent_id?.toLowerCase() === `t3_${route.postId}`
+                ? globalThis.RedditClassicCore.pluralize(count, "comment")
+                : globalThis.RedditClassicCore.pluralize(count, "reply", "replies")
+            })`
           : "load more comments"
       )
     );

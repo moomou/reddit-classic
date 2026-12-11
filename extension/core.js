@@ -395,17 +395,93 @@
     return roots;
   }
 
+  function attr(node, ...names) {
+    if (!node) {
+      return null;
+    }
+    for (const name of names) {
+      const value = node.getAttribute(name);
+      if (value !== null) {
+        return value;
+      }
+    }
+    return null;
+  }
+
   function preparePageDocument(document) {
     const snapshot = document.cloneNode(true);
     snapshot.querySelector("#reddit-classic-root")?.remove();
-    let templates = snapshot.querySelectorAll("template");
-    while (templates.length) {
-      for (const template of templates) {
-        template.replaceWith(template.content);
+    for (let pass = 0; pass < 32; pass += 1) {
+      const templates = [...snapshot.querySelectorAll("template")];
+      if (!templates.length) {
+        break;
       }
-      templates = snapshot.querySelectorAll("template");
+      let unwrapped = false;
+      for (const template of templates) {
+        if (!template.parentNode) {
+          continue;
+        }
+        if (template.content) {
+          template.replaceWith(template.content);
+        } else {
+          template.remove();
+        }
+        unwrapped = true;
+      }
+      if (!unwrapped) {
+        break;
+      }
     }
     return snapshot;
+  }
+
+  function isCommentsPartialPath(pathname) {
+    return /^\/svc\/shreddit\/(?:comment-tree|more-comments|comments)(?:\/|$)/i.test(pathname);
+  }
+
+  function isMoreCommentsPath(pathname) {
+    return /^\/svc\/shreddit\/more-comments(?:\/|$)/i.test(pathname);
+  }
+
+  function isNonCommentPartialPath(pathname) {
+    return /\/(?:user-hover-card|community-hover-card|award-dialog|comment-share-menu|share-menu|devvit-privacy-modal|dsa-transparency-modal|partial)(?:\/|$)/i.test(pathname);
+  }
+
+  function readPartialFormBody(node) {
+    const params = new URLSearchParams();
+    for (const input of node.querySelectorAll("input[name]")) {
+      if (input.closest("faceplate-partial") !== node ||
+          (input.getAttribute("type") || "text").toLowerCase() !== "hidden") {
+        continue;
+      }
+      const name = input.getAttribute("name");
+      if (name) {
+        params.append(name, input.getAttribute("value") ?? "");
+      }
+    }
+    return params.toString();
+  }
+
+  function buildCommentsPartialUrl(route, pageUrl = REDDIT_ORIGIN) {
+    if (route?.kind !== "comments") {
+      return null;
+    }
+    const path =
+      `/svc/shreddit/comments/r/${encodeURIComponent(route.subreddit)}` +
+      `/t3_${encodeURIComponent(route.postId)}` +
+      (route.commentId ? `/t1_${encodeURIComponent(route.commentId)}` : "");
+    const url = new URL(path, REDDIT_ORIGIN);
+    url.searchParams.set("render-mode", "partial");
+    const page = new URL(pageUrl, REDDIT_ORIGIN);
+    const sort = page.searchParams.get("sort");
+    if (sort) {
+      url.searchParams.set("sort", sort);
+    }
+    const context = page.searchParams.get("context");
+    if (context) {
+      url.searchParams.set("context", context);
+    }
+    return url.href;
   }
 
   function readCommunityData(document, route) {
@@ -436,8 +512,9 @@
     const seen = new Set();
     const postName = route.kind === "comments" ? `t3_${route.postId}` : null;
     for (const node of document.querySelectorAll("faceplate-partial[src]")) {
-      if ((node.getAttribute("method") || "GET").toUpperCase() !== "GET" ||
-          node.querySelector("shreddit-post[permalink], shreddit-comment[thingid], shreddit-subreddit-header")) {
+      const method = (node.getAttribute("method") || "GET").toUpperCase();
+      if ((method !== "GET" && method !== "POST") ||
+          node.querySelector("shreddit-post[permalink], shreddit-comment[thingid], shreddit-comment[thingId], shreddit-subreddit-header")) {
         continue;
       }
       let url;
@@ -452,23 +529,33 @@
         continue;
       }
       const owner = node.closest("shreddit-comment-tree");
-      const ownerPost = owner?.getAttribute("post-id");
-      if (ownerPost && ownerPost !== postName) {
+      const ownerPost = attr(owner, "post-id", "postid", "postId");
+      if (ownerPost && ownerPost.toLowerCase() !== postName) {
         continue;
       }
       const communityName = url.searchParams.get("name");
       let kind;
-      if (/\/subreddit-right-rail(?:\/|$)/.test(url.pathname)) {
+      if (method === "GET" && /\/subreddit-right-rail(?:\/|$)/.test(url.pathname)) {
         kind = "community";
-      } else if (route.kind !== "comments" && isFeedUrl(url, route, pageUrl) &&
+      } else if (method === "GET" && route.kind !== "comments" && isFeedUrl(url, route, pageUrl) &&
                  !node.closest('shreddit-post, aside, [role="complementary"], [data-reddit-classic-partial="community"]')) {
         kind = "feed";
       } else if (route.kind === "comments" && !node.closest('shreddit-post, [slot="comment"]') &&
-                 (owner || /(?:comment-tree|more-comments)(?:\/|$)/.test(url.pathname))) {
-        const contextMatches = ownerPost === postName ||
-          node.closest("shreddit-comment")?.getAttribute("postid") === postName ||
-          url.pathname.split("/").some((part) => part === postName || part === route.postId) ||
-          [...url.searchParams.values()].some((value) => value === postName || value === route.postId);
+                 !isNonCommentPartialPath(url.pathname) &&
+                 (method === "POST"
+                   ? isMoreCommentsPath(url.pathname)
+                   : (owner || isCommentsPartialPath(url.pathname)))) {
+        const closestCommentPost = attr(node.closest("shreddit-comment"), "postid", "postId");
+        const contextMatches = ownerPost?.toLowerCase() === postName ||
+          closestCommentPost?.toLowerCase() === postName ||
+          url.pathname.split("/").some((part) => {
+            const lower = part.toLowerCase();
+            return lower === postName || lower === route.postId;
+          }) ||
+          [...url.searchParams.values()].some((value) => {
+            const lower = value.toLowerCase();
+            return lower === postName || lower === route.postId;
+          });
         if (!contextMatches) {
           continue;
         }
@@ -485,21 +572,102 @@
           searchQuery !== route.query) {
         continue;
       }
-      const explicitParent = node.getAttribute("parentid") || node.getAttribute("parent-id") ||
+      let body = null;
+      if (method === "POST") {
+        body = readPartialFormBody(node);
+        if (!body) {
+          continue;
+        }
+      }
+      const explicitParent = attr(node, "parentid", "parentId", "parent-id") ||
         url.searchParams.get("parentId") || url.searchParams.get("parent_id");
       const parentId = /^t[13]_[a-z0-9]+$/i.test(explicitParent || "")
         ? explicitParent
-        : node.closest("shreddit-comment")?.getAttribute("thingid") || postName;
-      if (kind === "comments" && parentId?.startsWith("t3_") && parentId !== postName) {
+        : attr(node.closest("shreddit-comment"), "thingid", "thingId") || postName;
+      if (kind === "comments" && parentId?.toLowerCase().startsWith("t3_") &&
+          parentId.toLowerCase() !== postName) {
         continue;
       }
-      const key = `${kind}:${parentId || ""}:${url.href}`;
+      const requestKey = method === "POST" ? `POST:${url.href}:${body}` : url.href;
+      const key = `${kind}:${parentId || ""}:${requestKey}`;
       if (!seen.has(key)) {
         seen.add(key);
         loaders.push({
-          key, kind, url: url.href, parentId, element: node,
-          count: nonnegativeInteger(node.getAttribute("count"))
+          key,
+          requestKey,
+          kind,
+          method,
+          url: url.href,
+          body,
+          parentId,
+          element: node,
+          count: nonnegativeInteger(
+            node.getAttribute("count") ??
+            url.searchParams.get("comments-remaining") ??
+            owned(node, "faceplate-number[number]", "faceplate-partial")?.getAttribute("number")
+          )
         });
+      }
+    }
+    if (route.kind === "comments" &&
+        !loaders.some((loader) => loader.kind === "comments" && loader.parentId?.toLowerCase() === postName)) {
+      const hasPostComments = [...document.querySelectorAll("shreddit-comment")].some((comment) => {
+        const commentPost = attr(comment, "postid", "postId") ||
+          attr(comment.closest("shreddit-comment-tree"), "post-id", "postid", "postId");
+        return !commentPost || commentPost.toLowerCase() === postName;
+      });
+      const postNode = [...document.querySelectorAll("shreddit-post")].find(
+        (node) => parseRedditRoute(node.getAttribute("permalink"))?.postId === route.postId
+      );
+      const explicitlyZero =
+        nonnegativeInteger(postNode?.getAttribute("comment-count")) === 0 ||
+        nonnegativeInteger(
+          [...document.querySelectorAll("shreddit-comment-tree")]
+            .find((tree) => attr(tree, "post-id", "postid", "postId")?.toLowerCase() === postName)
+            ?.getAttribute("total-comments")
+        ) === 0;
+      if (!hasPostComments && !explicitlyZero) {
+        for (const dropdown of document.querySelectorAll("shreddit-comments-sort-dropdown[path]")) {
+          let url;
+          try {
+            url = new URL(dropdown.getAttribute("path"), pageUrl);
+            url.hash = "";
+          } catch {
+            continue;
+          }
+          if (url.origin !== REDDIT_ORIGIN || url.username || url.password ||
+              !isCommentsPartialPath(url.pathname)) {
+            continue;
+          }
+          const contextMatches = url.pathname.split("/").some((part) => {
+            const lower = part.toLowerCase();
+            return lower === postName || lower === route.postId;
+          });
+          if (!contextMatches) {
+            continue;
+          }
+          const pageSort = new URL(pageUrl, REDDIT_ORIGIN).searchParams.get("sort");
+          if (pageSort && !url.searchParams.has("sort")) {
+            url.searchParams.set("sort", pageSort);
+          }
+          const requestKey = url.href;
+          const key = `comments:${postName}:${requestKey}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            loaders.push({
+              key,
+              requestKey,
+              kind: "comments",
+              method: "GET",
+              url: url.href,
+              body: null,
+              parentId: postName,
+              element: dropdown,
+              count: null
+            });
+          }
+          break;
+        }
       }
     }
     return loaders;
@@ -707,22 +875,38 @@
     const things = [];
     const seen = new Set();
     const ancestors = new Map();
-    const tree = [...document.querySelectorAll("shreddit-comment-tree")].find(
-      (node) => node.getAttribute("post-id") === post.name
-    ) || document;
-    for (const node of tree.querySelectorAll("shreddit-comment")) {
-      const name = node.getAttribute("thingid");
-      const postId = node.getAttribute("postid") ||
-        node.closest("shreddit-comment-tree")?.getAttribute("post-id");
-      if (!/^t1_[a-z0-9]+$/i.test(name || "") || seen.has(name) ||
-          (postId && postId !== post.name)) {
+    const postNameLower = post.name.toLowerCase();
+    const matchingTrees = [...document.querySelectorAll("shreddit-comment-tree")].filter((node) => {
+      const treePost = attr(node, "post-id", "postid", "postId");
+      return !treePost || treePost.toLowerCase() === postNameLower;
+    });
+    const roots = matchingTrees.length
+      ? [...matchingTrees, ...document.querySelectorAll('[data-reddit-classic-partial="comments"]')]
+      : [document];
+    const commentNodes = [];
+    const seenNodes = new Set();
+    for (const root of roots) {
+      for (const node of root.querySelectorAll("shreddit-comment")) {
+        if (!seenNodes.has(node)) {
+          seenNodes.add(node);
+          commentNodes.push(node);
+        }
+      }
+    }
+    for (const node of commentNodes) {
+      const rawId = attr(node, "thingid", "thingId") || node.getAttribute("id");
+      const name = /^t1_[a-z0-9]+$/i.test(rawId || "") ? rawId : null;
+      const postId = attr(node, "postid", "postId") ||
+        attr(node.closest("shreddit-comment-tree"), "post-id", "postid", "postId");
+      if (!name || seen.has(name.toLowerCase()) ||
+          (postId && postId.toLowerCase() !== postNameLower)) {
         continue;
       }
-      seen.add(name);
+      seen.add(name.toLowerCase());
 
       const depth = integer(node.getAttribute("depth")) ?? 0;
-      const parent = node.getAttribute("parentid") ||
-        node.parentElement?.closest("shreddit-comment")?.getAttribute("thingid") ||
+      const parent = attr(node, "parentid", "parentId") ||
+        attr(node.parentElement?.closest("shreddit-comment"), "thingid", "thingId") ||
         ancestors.get(depth - 1) || post.name;
       for (const knownDepth of ancestors.keys()) {
         if (knownDepth >= depth) {
@@ -730,20 +914,34 @@
         }
       }
       ancestors.set(depth, name);
-      const body = owned(node, '[slot="comment"]', "shreddit-comment");
+      const body = owned(
+        node,
+        '[slot="comment"], [id$="-comment-rtjson-content"]',
+        "shreddit-comment"
+      );
+      const timeNode = owned(node, "faceplate-timeago[ts], time[datetime]", "shreddit-comment");
+      const rawAuthor = node.getAttribute("author");
+      const author = rawAuthor !== null
+        ? rawAuthor
+        : (node.hasAttribute("is-author-deleted") ? "[deleted]" : null);
       things.push({
         kind: "t1",
         data: {
           id: name.slice(3),
           name,
           parent_id: parent,
-          author: node.getAttribute("author"),
+          author,
           score: integer(node.getAttribute("score")),
           created_utc: timestamp(
-            node.getAttribute("created") || node.getAttribute("created-timestamp")
+            node.getAttribute("created") ||
+            node.getAttribute("created-timestamp") ||
+            timeNode?.getAttribute("ts") ||
+            timeNode?.getAttribute("datetime")
           ),
           permalink: node.getAttribute("permalink") || `${post.permalink}${name.slice(3)}/`,
           body_html: body?.innerHTML || "",
+          stickied: (node.hasAttribute("is-stickied") && node.getAttribute("is-stickied") !== "false") ||
+            (node.hasAttribute("stickied") && node.getAttribute("stickied") !== "false"),
           replies: ""
         }
       });
@@ -835,6 +1033,7 @@
     LISTING_PAGE_SIZE,
     REDDIT_ORIGIN,
     buildApiUrl,
+    buildCommentsPartialUrl,
     buildPageUrl,
     buildPaginationUrls,
     cleanRedditUrl,

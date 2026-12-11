@@ -1206,3 +1206,172 @@ test("native loader discovery rejects unrelated, cross-origin, promoted, and non
   assert.equal(loaders.length, 1);
   assert.equal(loaders[0].url, `https://www.reddit.com${src}`);
 });
+
+test("POST more-comments partials send hidden cursor payloads and ignore invalid or non-comment partials", async () => {
+  const threadUrl = `${pageUrl}comments/abc123/a_match_report/`;
+  const commentsRoute = core.parseRedditRoute(threadUrl);
+  const sharedSrc = "https://www.reddit.com/svc/shreddit/more-comments/soccer/t3_abc123?sort=CONFIDENCE&startingDepth=2";
+  const topSrc = "https://www.reddit.com/svc/shreddit/more-comments/soccer/t3_abc123?top-level=1&comments-remaining=75";
+  const requests = [];
+  const html = `${post()}
+    <template for="s_1">
+      <shreddit-comment-tree post-id="t3_abc123">
+        <shreddit-comment thingId="t1_root1" postId="t3_abc123" depth="0" author="alice" score="10">
+          <div slot="commentMeta"><faceplate-timeago ts="2026-10-20T13:00:00Z"></faceplate-timeago></div>
+          <div slot="comment"><p>Root one</p></div>
+          <faceplate-partial src="/svc/shreddit/user-hover-card/alice" loading="programmatic"></faceplate-partial>
+          <faceplate-partial src="/svc/shreddit/comment-share-menu" loading="programmatic"></faceplate-partial>
+          <faceplate-partial src="${sharedSrc}" method="post"></faceplate-partial>
+          <faceplate-partial src="${sharedSrc}" method="post" slot="children">
+            <input type="hidden" name="cursor" value="cur_a">
+            <button type="button"><faceplate-number number="2"></faceplate-number> more replies</button>
+          </faceplate-partial>
+        </shreddit-comment>
+        <shreddit-comment thingId="t1_root2" postId="t3_abc123" depth="0" author="bob" score="5" created="2026-10-20T13:05:00Z">
+          <div slot="comment"><p>Root two</p></div>
+          <faceplate-partial src="${sharedSrc}" method="post" slot="children">
+            <input type="hidden" name="cursor" value="cur_b">
+            <button type="button"><faceplate-number number="1"></faceplate-number> more reply</button>
+          </faceplate-partial>
+        </shreddit-comment>
+        <faceplate-partial id="top-level-more-comments-partial" src="${topSrc}" method="post">
+          <input type="hidden" name="cursor" value="cur_top">
+        </faceplate-partial>
+      </shreddit-comment-tree>
+    </template>`;
+
+  const prepared = core.preparePageDocument(documentFor(html));
+  const loaders = core.readPageLoaders(prepared, commentsRoute, threadUrl);
+  assert.equal(loaders.length, 3);
+  assert.deepEqual(loaders.map((l) => [l.method, l.body, l.parentId, l.count]), [
+    ["POST", "cursor=cur_a", "t1_root1", 2],
+    ["POST", "cursor=cur_b", "t1_root2", 1],
+    ["POST", "cursor=cur_top", "t3_abc123", 75]
+  ]);
+
+  let failFirst = true;
+  const context = contentContext(html, async (url, options) => {
+    requests.push({ url, options });
+    if (options.body === "cursor=cur_a") {
+      if (failFirst) {
+        failFirst = false;
+        return htmlResponse("", 503);
+      }
+      return htmlResponse(`<shreddit-comment thingId="t1_rep1" postId="t3_abc123" parentId="t1_root1"
+        depth="1" author="carol" score="4" created="2026-10-20T13:10:00Z">
+        <div slot="comment"><p>Reply one</p></div>
+      </shreddit-comment>`);
+    }
+    if (options.body === "cursor=cur_b") {
+      return htmlResponse(`<shreddit-comment thingId="t1_rep2" postId="t3_abc123" parentId="t1_root2"
+        depth="1" author="dave" score="3" created="2026-10-20T13:12:00Z">
+        <div slot="comment"><p>Reply two</p></div>
+      </shreddit-comment>`);
+    }
+    assert.equal(url, topSrc);
+    assert.equal(options.body, "cursor=cur_top");
+    return htmlResponse(nativeComment("root3", "t3_abc123"));
+  }, threadUrl);
+  await startClassic(context);
+
+  const root1 = context.document.querySelector("#thing_t1_root1");
+  const root2 = context.document.querySelector("#thing_t1_root2");
+  const link1 = root1.querySelector("[data-native-more]");
+  const link2 = root2.querySelector("[data-native-more]");
+  const topLink = context.document.querySelector(".orc-comment-list > .orc-more-comments [data-native-more]");
+  assert.equal(link1.textContent, "load more comments (2 replies)");
+  assert.equal(link2.textContent, "load more comments (1 reply)");
+  assert.equal(topLink.textContent, "load more comments (75 comments)");
+  assert.ok(root1.querySelector("time[datetime]"));
+
+  assert.equal(await context.loadNativeMore(link1), false);
+  assert.match(link1.title, /HTTP 503/);
+  assert.equal(await context.loadNativeMore(link1), true);
+  assert.ok(root1.querySelector("#thing_t1_rep1"));
+  assert.equal(await context.loadNativeMore(link2), true);
+  assert.ok(root2.querySelector("#thing_t1_rep2"));
+  assert.equal(await context.loadNativeMore(topLink), true);
+  assert.ok(context.document.querySelector("#thing_t1_root3"));
+  assert.equal(context.document.querySelectorAll(".orc-comment").length, 5);
+  assert.ok(requests.every((r) =>
+    r.options.method === "POST" &&
+    r.options.headers["Content-Type"] === "application/x-www-form-urlencoded"
+  ));
+});
+
+test("lazy /svc/shreddit/comments partials, sort dropdown paths, and unstreamed comment pages hydrate cleanly", async () => {
+  const threadUrl = `${pageUrl}comments/abc123/a_match_report/?sort=top`;
+  const commentsPartial = "https://www.reddit.com/svc/shreddit/comments/r/soccer/t3_abc123?render-mode=partial&sort=top";
+  const partialHtml = `<shreddit-comment-tree post-id="t3_abc123">
+    ${nativeComment("first", "t3_abc123")}
+  </shreddit-comment-tree>`;
+
+  // 1. Explicit <faceplate-partial src="/svc/shreddit/comments/...">
+  const fpRequests = [];
+  const fpContext = contentContext(
+    `${post()}<shreddit-comment-tree post-id="t3_abc123"></shreddit-comment-tree>
+     <faceplate-partial src="/svc/shreddit/comments/r/soccer/t3_abc123?render-mode=partial&amp;sort=top"></faceplate-partial>`,
+    async (url) => {
+      fpRequests.push(url);
+      return htmlResponse(partialHtml);
+    },
+    threadUrl
+  );
+  await startClassic(fpContext);
+  assert.ok(fpContext.document.querySelector("#thing_t1_first"));
+  assert.deepEqual(fpRequests, [commentsPartial]);
+
+  // 2. Page-provided <shreddit-comments-sort-dropdown path="/svc/shreddit/comments/..."> when no inline comments exist
+  const dropdownRequests = [];
+  const dropdownContext = contentContext(
+    `${post()}<shreddit-comments-sort-dropdown path="/svc/shreddit/comments/r/soccer/abc123?render-mode=partial"></shreddit-comments-sort-dropdown>`,
+    async (url) => {
+      dropdownRequests.push(url);
+      return htmlResponse(partialHtml);
+    },
+    threadUrl
+  );
+  await startClassic(dropdownContext);
+  assert.ok(dropdownContext.document.querySelector("#thing_t1_first"));
+  assert.deepEqual(dropdownRequests, [
+    "https://www.reddit.com/svc/shreddit/comments/r/soccer/abc123?render-mode=partial&sort=top"
+  ]);
+
+  // 3. Unstreamed <suspense-placeholder name="TopComments"> falls back to /svc/shreddit/comments/... partial
+  const fallbackRequests = [];
+  const fallbackContext = contentContext(
+    `${post()}<suspense-placeholder id="s_1" name="TopComments"><shreddit-loading></shreddit-loading></suspense-placeholder>`,
+    async (url) => {
+      fallbackRequests.push(url);
+      return htmlResponse(partialHtml);
+    },
+    threadUrl
+  );
+  await startClassic(fallbackContext);
+  assert.ok(fallbackContext.document.querySelector("#thing_t1_first"));
+  assert.deepEqual(fallbackRequests, [commentsPartial]);
+
+  // 4. Live <shreddit-app> suspense placeholder waits briefly and accepts hydrated comments without fetching
+  const hydratedContext = contentContext(
+    `<shreddit-app>${post()}<suspense-placeholder id="s_1" name="TopComments"></suspense-placeholder></shreddit-app>`,
+    async () => { throw new Error("Hydrated comments should not need an extra fetch"); },
+    threadUrl
+  );
+  const hydrating = startClassic(hydratedContext);
+  await new Promise((resolve) => setImmediate(resolve));
+  hydratedContext.document.querySelector("suspense-placeholder").replaceWith(
+    hydratedContext.document.importNode(documentFor(partialHtml).body.firstChild, true)
+  );
+  await hydrating;
+  assert.ok(hydratedContext.document.querySelector("#thing_t1_first"));
+
+  // 5. Genuinely zero-comment posts do not request a comment partial
+  const zeroContext = contentContext(
+    `${post().replace('comment-count="42"', 'comment-count="0"')}<shreddit-comments-sort-dropdown path="/svc/shreddit/comments/r/soccer/abc123?render-mode=partial"></shreddit-comments-sort-dropdown>`,
+    async () => { throw new Error("Zero-comment posts must not request comments"); },
+    threadUrl
+  );
+  await startClassic(zeroContext);
+  assert.equal(zeroContext.document.querySelectorAll(".orc-comment").length, 0);
+  assert.equal(zeroContext.document.querySelector(".orc-more-comments"), null);
+});
